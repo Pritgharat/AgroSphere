@@ -1,0 +1,171 @@
+# AgroSphere Architecture & Data Flow Diagrams
+
+This document provides a multi-level breakdown of the system's data flow and interaction patterns, updated to reflect the **2-Stage ML Pipeline** and **State-District Cascading Logic**.
+
+---
+
+## 1. Data Flow Diagram (DFD)
+
+### Level 1: System Overview
+Describes the high-level functional areas and major data stores.
+
+```mermaid
+graph LR
+    User((User))
+    TS[(ThingSpeak API)]
+    
+    subgraph AgroSphere_System [AgroSphere System]
+        P1[1.0 2-Stage Crop Recommendation]
+        P2[2.0 Disease Detection]
+        P3[3.0 Info Services]
+        
+        S1[(Soil Classifier & Yield Predictor)]
+        S2[(State-District Mapping CSV)]
+    end
+    
+    User -->|Soil/Climate Data| P1
+    User -->|Plant Image| P2
+    User -->|Filter Requests| P3
+    
+    P1 <-->|Fetch latest| TS
+    P1 -->|Soil Params| S1
+    S1 -->|Top 5 Crops| P1
+    P1 -->|Regional Data| S1
+    S1 -->|Yield Rankings| P1
+    
+    P3 <-->|Lookup| S2
+    
+    P1 -->|Best Crop + Yield Data| User
+    P2 -->|Treatment Info| User
+```
+
+---
+
+### Level 2: Recommendation Pipeline Decomposition
+Decomposing the core ML processes into the new 2-stage architecture.
+
+```mermaid
+graph TD
+    User((User))
+    
+    subgraph P1_Crop_Recommendation
+        P1.1[Cascading Location Selection]
+        P1.2[Data Preprocessor]
+        P1.3[Soil Model Inference - Top 5]
+        P1.4[Yield Model Ranking]
+    end
+
+    User -->|Select State| P1.1
+    P1.1 -->|Filter Districts| User
+    User -->|Select District| P1.1
+    
+    P1.1 -->|Location Context| P1.4
+    User -->|Soil Params| P1.2
+    
+    P1.2 -->|Normalized Inputs| P1.3
+    P1.3 -->|Crop Candidates| P1.4
+    P1.4 -->|Highest Yield Result| User
+```
+
+---
+
+### Level 3: IoT Mapping & Validation Detail
+
+#### Process 1.1 (Cascading Logic)
+```mermaid
+graph LR
+    CSV[AgricultureDataset.csv] -->|Parse| Map[State-District Mapping]
+    Map -->|Pass to UI| UI[Dropdown Listener]
+    UI -->|on State Change| Filter[Update District List]
+    Filter -->|Capitalize| Display[User Dropdown]
+```
+
+#### Process 1.3 & 1.4 (2-Stage ML Flow)
+```mermaid
+graph TD
+    In[User N,P,K,Temp,Hum,pH,Rain] -->|predict_proba| M1[crop_model.pkl]
+    M1 -->|Top 5 Probability| C[Crop List]
+    C -->|Loop with State/Dist/Season| M2[yield_model.pkl]
+    M2 -->|Predicted Yield| Sort[Desc Ranking]
+    Sort -->|Result| Out[Best Predicted Crop]
+```
+
+---
+
+## 2. UML Sequence Diagram
+
+This diagram shows the execution flow for the new 2-stage prediction pipeline.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User
+    participant Browser as Frontend (app.js + index.html)
+    participant Flask as Backend (app.py)
+    participant SoilML as Soil Model (Random Forest)
+    participant YieldML as Yield Model (Regression)
+
+    User->>Browser: Select State
+    Browser->>Browser: Filter District Dropdown (Cascading)
+    
+    User->>Browser: Click "Get Recommendation"
+    Browser->>Flask: POST /predict (State, Dist, Season, N,P,K, etc.)
+    
+    Flask->>Flask: Normalize strings (lowercase)
+    
+    Note over Flask, SoilML: Stage 1: Soil Compatibility
+    Flask->>SoilML: model.predict_proba(soil_data)
+    SoilML-->>Flask: Probability Array
+    Flask->>Flask: Extract Top 5 Crops via label_encoder.pkl
+    
+    Note over Flask, YieldML: Stage 2: Yield Optimization
+    loop For Each of 5 Crops
+        Flask->>YieldML: model.predict(State, Dist, Season, Crop)
+        YieldML-->>Flask: Predicted Yield Value
+    end
+    
+    Flask->>Flask: Sort by Yield (Descending)
+    Flask-->>Browser: Return JSON {predicted_crop: "Rice", top_crops: [...]}
+    
+    Browser->>User: Display Best Crop with High Confidence
+```
+
+---
+
+## 3. Class Diagram (Conceptual)
+
+Updated to show the multi-model architecture.
+
+```mermaid
+classDiagram
+    class AgroSphereApp {
+        +run()
+        +handle_home()
+        +STATE_DISTRICT_MAPPING
+        +final_recommendation(user_input)
+    }
+
+    class SoilClassifier {
+        +RandomForest model
+        +LabelEncoder le_crop_soil
+        +get_top_soil_crops(data)
+    }
+
+    class YieldPredictor {
+        +RegressionModel model
+        +LabelEncoder le_state
+        +LabelEncoder le_district
+        +LabelEncoder le_season
+        +LabelEncoder le_crop
+        +get_best_yield_crop(crops)
+    }
+
+    class LocationService {
+        +map_state_districts()
+        +capitalize_names()
+    }
+
+    AgroSphereApp --> SoilClassifier : stage 1
+    AgroSphereApp --> YieldPredictor : stage 2
+    AgroSphereApp --> LocationService : UI filtering
+```
